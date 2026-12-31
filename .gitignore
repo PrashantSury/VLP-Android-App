@@ -1,0 +1,71 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+
+# Secrets - never commit
+.env
+.env.*
+!.env.example
+client_secret*.json
+token*.json
+*.pem
+*.key
+
+# Your local config (examples are committed)
+config/channel.yaml
+config/style.yaml
+config/llm.yaml
+
+# Everything the pipeline produces
+output/
+*.mp4
+*.wav
+*.mp3
+*.log
+
+# sources/: only the skeleton and config are committed (READMEs, .gitkeep, *.example.yaml and the
+# exam/class/paper/regions YAML). PDFs, extracted text, index.json, provenance.jsonl, fetch run.json,
+# sources/inbox/* and web-research/ stay ignored.
+sources/**
+!sources/
+!sources/**/
+!sources/**/README.md
+!sources/**/.gitkeep
+!sources/**/*.example.yaml
+!sources/*/exam.yaml
+!sources/*/*/class.yaml
+!sources/*/*/*/paper.yaml
+!sources/*/*/*/*/regions.yaml
+sources/inbox/**
+!sources/inbox/README.md
+sources/**/web-research/**
+# sources/boards/: shared textbooks. Track only board.yaml settings (+ board.example.yaml, READMEs);
+# PDFs, index.json, provenance.jsonl and the .runs/ staging folder stay ignored by `sources/**` above.
+!sources/boards/**/board.yaml
+
+# Your own lessons (may quote your sources); the example lesson is committed
+content/lessons/*/
+!content/lessons/example/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+
+# generated briefs
+content/lessons/**/*.brief.md
+content/lessons/**/*.figures*.json
+content/lessons/**/*.slide-plan.md
+content/lessons/**/*.assets/
+# Sprint 8: exam profiles and subject profiles are committed; answer-key JSON stays local (repo policy)
+!sources/*/*/exam-profile.yaml
+!sources/subjects/*.yaml

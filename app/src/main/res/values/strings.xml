@@ -1,0 +1,31 @@
+<resources>
+    <string name="app_name">VLP Studio</string>
+    <string name="brand_subtitle">Video Lesson Pipeline</string>
+    <string name="mode_three_step">3-Step Mode</string>
+    <string name="nav_studio">Studio</string>
+    <string name="nav_board">Board</string>
+    <string name="nav_chunks">Chunks QA</string>
+    <string name="nav_approval">Approval</string>
+    <string name="nav_prep">Prep</string>
+    <string name="nav_planner">Planner</string>
+    <string name="nav_batch">Batch</string>
+    <string name="nav_sources">Sources</string>
+    <string name="nav_quota">Quota</string>
+    <string name="nav_health">Health</string>
+    <string name="nav_more">More</string>
+    <string name="human_gate_title">Signoff &amp; Approval (Terminal Only)</string>
+    <string name="human_gate_desc">Only you can sign off, approve, or upload a video from the terminal. Nothing is approved automatically.</string>
+    <string name="btn_signoff">Signoff</string>
+    <string name="btn_approve">Approve (after signoff)</string>
+    <string name="cd_toggle_theme">Switch light or dark theme</string>
+    <string name="cd_refresh">Refresh current view</string>
+    <string name="cd_settings">Studio defaults and settings</string>
+    <string name="cd_hero_banner">VLP Studio dark slate hexagon artwork</string>
+    <string name="cd_close">Close</string>
+    <string name="cd_search">Search</string>
+    <string name="cd_play_pause">Play or pause slide preview</string>
+    <string name="cd_prev_slide">Previous slide</string>
+    <string name="cd_next_slide">Next slide</string>
+    <string name="cd_tts_speak">Speak narration aloud</string>
+    <string name="cd_tts_stop">Stop narration</string>
+</resources>

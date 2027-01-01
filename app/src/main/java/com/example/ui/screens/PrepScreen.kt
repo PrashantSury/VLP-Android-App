@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.FieldPrepStatus
+import com.example.data.LessonRules
 import com.example.data.PrepStep
 import com.example.ui.VlpUiState
 import com.example.ui.VlpViewModel
@@ -65,6 +66,14 @@ fun PrepScreen(
             ep.hasLesson -> PrepStep.REVIEW_MISSING
             else -> PrepStep.PREPARE_CONTENT
         }
+    }
+    val epSlides = remember(ep?.compositeKey, ep?.slidesJson) {
+        if (ep != null) viewModel.decodeSlides(ep) else emptyList()
+    }
+    val repeatWarning = remember(epSlides) {
+        val conceptPoints = epSlides.filter { it.stage == "concept" || it.kind == "steps" }.flatMap { it.rows }
+        val exampleItems = epSlides.filter { it.stage == "worked_example" || it.kind == "flow" }.flatMap { it.rows }
+        LessonRules.detectRepeatedWorkedExamples(conceptPoints, exampleItems)
     }
 
     LazyColumn(
@@ -144,6 +153,16 @@ fun PrepScreen(
                 }
             }
 
+            if (repeatWarning != null) {
+                item {
+                    VlpCard(borderColor = c.warning.copy(alpha = 0.6f)) {
+                        Text("Worked Example Warning", style = MaterialTheme.typography.titleSmall, color = c.warning)
+                        Spacer(Modifier.height(2.dp))
+                        Text(repeatWarning, style = MaterialTheme.typography.bodySmall, color = c.text)
+                    }
+                }
+            }
+
             // AI Explanation Provider Controls matching prep.js renderOllamaControls
             item {
                 VlpCard {
@@ -197,6 +216,15 @@ fun PrepScreen(
                         ) {
                             Text("Build & Make Video", maxLines = 1)
                         }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { viewModel.cleanOcrNoiseForEpisode(ep.compositeKey) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("prep_clean_ocr_btn"),
+                    ) {
+                        Text("Clean Trailing OCR Noise", maxLines = 1)
                     }
                 }
             }

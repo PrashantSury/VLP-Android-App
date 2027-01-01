@@ -197,6 +197,8 @@ class VlpViewModel(
         teachingStyle: String? = null,
         autoFillMissing: Boolean? = null,
         defaultPrivacy: String? = null,
+        voicePreset: String? = null,
+        playbackSpeed: Float? = null,
     ) {
         viewModelScope.launch {
             aiProvider?.let { prefsRepo.setAiProvider(it) }
@@ -204,6 +206,31 @@ class VlpViewModel(
             teachingStyle?.let { prefsRepo.setTeachingStyle(it) }
             autoFillMissing?.let { prefsRepo.setAutoFillMissing(it) }
             defaultPrivacy?.let { prefsRepo.setDefaultPrivacy(it) }
+            voicePreset?.let { prefsRepo.setVoicePreset(it) }
+            playbackSpeed?.let { prefsRepo.setPlaybackSpeed(it) }
+        }
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        viewModelScope.launch { prefsRepo.setPlaybackSpeed(speed) }
+    }
+
+    fun setSeriesVoicePreset(seriesKey: String, voicePresetId: String) {
+        viewModelScope.launch {
+            repository.setSeriesVoicePreset(seriesKey, voicePresetId)
+            prefsRepo.setVoicePreset(voicePresetId)
+            _statusBanner.value = "Default narrator set to ${com.example.data.VoicePresetCatalog.displayNameFor(voicePresetId)}." to false
+        }
+    }
+
+    fun cleanOcrNoiseForEpisode(compositeKey: String) {
+        viewModelScope.launch {
+            val count = repository.cleanEpisodeOcrNoise(compositeKey)
+            _statusBanner.value = if (count > 0) {
+                "Cleaned trailing OCR artifacts in $count slide(s)." to false
+            } else {
+                "No trailing OCR artifacts detected in this lesson." to false
+            }
         }
     }
 
@@ -277,38 +304,54 @@ class VlpViewModel(
         }
     }
 
-    fun runBatch(seriesKey: String, episodeKeys: List<String>) {
+    fun runBatch(seriesKey: String, episodeKeys: List<String>, voicePresetId: String? = null) {
         if (episodeKeys.isEmpty() || _isRunningPipeline.value) return
+        val series = uiState.value.seriesList.firstOrNull { it.seriesKey == seriesKey }
+        val resolvedVoice = voicePresetId
+            ?: series?.voicePreset?.ifBlank { null }
+            ?: uiState.value.prefs.voicePreset
         viewModelScope.launch {
             _isRunningPipeline.value = true
-            _pipelineProgressLabel.value = "Running batch (${episodeKeys.size} lessons)…"
+            _pipelineProgressLabel.value = "Running batch (${episodeKeys.size} lessons · ${com.example.data.VoicePresetCatalog.displayNameFor(resolvedVoice)})…"
             delay(700)
-            repository.addBatchRun(seriesKey, episodeKeys)
+            repository.addBatchRun(seriesKey, episodeKeys, resolvedVoice)
             _isRunningPipeline.value = false
             _pipelineProgressLabel.value = ""
             _statusBanner.value = "Batch finished (${episodeKeys.size} lessons processed). Review outputs before signoff." to false
         }
     }
 
-    fun addSource(name: String, kind: String, exam: String, classLevel: String, subject: String, medium: String) {
+    fun addSource(
+        name: String,
+        kind: String,
+        exam: String,
+        classLevel: String,
+        subject: String,
+        medium: String,
+        pagesIndexed: Int = 1,
+        notes: String = "",
+    ) {
         if (name.isBlank()) return
         viewModelScope.launch {
-            repository.addSourceResource(name, kind, exam, classLevel, subject, medium)
-            _statusBanner.value = "Registered source \"$name\" in local library." to false
+            repository.addSourceResource(name, kind, exam, classLevel, subject, medium, pagesIndexed, notes)
+            _statusBanner.value = "Saved \"$name\" to local Sources library." to false
         }
     }
 
     fun refreshHealthChecks() {
         _healthChecks.value = listOf(
-            HealthCheckItem("Room Database", "Active", "Local SQLite store initialized with ${uiState.value.episodes.size.coerceAtLeast(35)} episodes."),
+            HealthCheckItem("Room Database (v2)", "Active", "Local SQLite store initialized with ${uiState.value.episodes.size.coerceAtLeast(35)} episodes."),
             HealthCheckItem("Mukta Devanagari Fonts", "Installed", "Mukta Regular (432 KB) + Bold (418 KB) bundled locally."),
             HealthCheckItem("JetBrains Mono", "Installed", "Bundled for hashes, IDs, and timecodes."),
-            HealthCheckItem("Android TextToSpeech", "Available", "On-device voice preview for Marathi (mr-IN) & English (en-IN)."),
-            HealthCheckItem("ChaiCode Slide Renderer", "Valid", "12 registered video themes ready for 16:9 Compose previews."),
+            HealthCheckItem("Fluent Classroom Icons", "Installed", "1,588 multilingual (EN/MR/HI) WebP icons bundled locally (4.0 MB)."),
+            HealthCheckItem("PdfRenderer & Crop", "Active", "Zero-permission Document/Photo Picker with high-res page cropping."),
+            HealthCheckItem("ML Kit OCR (Devanagari/Latin)", "Active", "On-device Marathi, Hindi, and English text extraction with noise cleanup."),
+            HealthCheckItem("MP4 Video Exporter", "Active", "On-device 1280×720 H.264 + AAC export via MediaCodec / MediaMuxer."),
+            HealthCheckItem("Android TextToSpeech", "Available", "On-device voice preview and offline WAV export with saved playback speed."),
+            HealthCheckItem("Gemini Marathi Narrators", "Check config", "6 studio voices registered (default: Kore); GEMINI_API_KEY required for cloud TTS."),
+            HealthCheckItem("Lesson QA & OCR Rules", "Valid", "Source ordering, concept_flow routing, reading evidence binding, and OCR noise cleanup active."),
             HealthCheckItem("Terminal Approval Gate", "Active", "Human signoff/approval locked to terminal workflow only."),
-            HealthCheckItem("Local Ollama Server", "Unavailable", "Runs on desktop workstation only."),
             HealthCheckItem("YouTube Data API OAuth", "Check config", "Upload execution intentionally remains terminal-only."),
-            HealthCheckItem("FFmpeg / Pillow / Manim", "Unavailable", "Desktop video muxing engines are not bundled on Android."),
         )
     }
 

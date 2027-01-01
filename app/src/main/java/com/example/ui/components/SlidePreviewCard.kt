@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -19,9 +20,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.Calculate
+import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.EmojiEvents
+import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material.icons.outlined.TrackChanges
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,11 +39,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.VlpApplication
+import com.example.data.LessonRules
 import com.example.data.LessonSlide
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.MuktaFontFamily
@@ -163,26 +177,77 @@ fun SlidePreviewCard(
                     )
                 }
                 Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .border(1.dp, theme.chipStroke, RoundedCornerShape(999.dp))
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(
+                    val context = LocalContext.current
+                    val atlas = remember(context) { (context.applicationContext as? VlpApplication)?.iconAtlas }
+                    val fluentEntry = remember(atlas, slide.iconKey, slide.heading, slide.question, slide.narration) {
+                        if (atlas == null) null
+                        else atlas.catalog[slide.iconKey]
+                            ?: atlas.matchText("${slide.heading} ${slide.question} ${slide.narration}")
+                    }
+                    val fluentBmp = remember(atlas, fluentEntry?.key) {
+                        fluentEntry?.let { atlas?.getIconBitmap(it.key) }
+                    }
+                    if (fluentBmp != null && fluentEntry != null) {
+                        Image(
+                            bitmap = fluentBmp.asImageBitmap(),
+                            contentDescription = fluentEntry.en,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    } else {
+                        val iconMatch = LessonRules.matchClassroomIcon(slide)
+                        if (iconMatch != null) {
+                            val vector = when (slide.iconKey.ifBlank { iconMatch.key }) {
+                                "medal" -> Icons.Outlined.EmojiEvents
+                                "calendar" -> Icons.Outlined.CalendarToday
+                                "abacus" -> Icons.Outlined.Calculate
+                                "book" -> Icons.Outlined.AutoStories
+                                "bulb" -> Icons.Outlined.Lightbulb
+                                "pencil" -> Icons.Outlined.Edit
+                                "target" -> Icons.Outlined.TrackChanges
+                                else -> Icons.Outlined.CheckCircle
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(19.dp)
+                                    .clip(CircleShape)
+                                    .background(theme.accentColor.copy(alpha = 0.14f))
+                                    .border(1.dp, theme.accentColor.copy(alpha = 0.35f), CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = vector,
+                                    contentDescription = iconMatch.label,
+                                    tint = theme.accentColor,
+                                    modifier = Modifier.size(11.dp),
+                                )
+                            }
+                        }
+                    }
+                    Row(
                         modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(theme.successColor),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = kindLabel,
-                        fontFamily = MuktaFontFamily,
-                        fontSize = 9.sp,
-                        color = theme.bodyColor,
-                        maxLines = 1,
-                    )
+                            .clip(RoundedCornerShape(999.dp))
+                            .border(1.dp, theme.chipStroke, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(theme.successColor),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = kindLabel,
+                            fontFamily = MuktaFontFamily,
+                            fontSize = 9.sp,
+                            color = theme.bodyColor,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
 
@@ -273,7 +338,7 @@ fun SlidePreviewCard(
                                 ) {
                                     pair.forEachIndexed { colIdx, opt ->
                                         val optNumber = rowIdx * 2 + colIdx + 1
-                                        val isCorrect = revealAnswer && optNumber == slide.answerIndex
+                                        val isCorrect = revealAnswer && slide.isCorrectOption(optNumber)
                                         Row(
                                             modifier = Modifier
                                                 .weight(1f)
@@ -355,6 +420,50 @@ fun SlidePreviewCard(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                            }
+                        }
+                        val flowPair = if (slide.diagramNodes.size >= 2) {
+                            slide.diagramTitle.ifBlank { "Key Sequence" } to slide.diagramNodes
+                        } else {
+                            LessonRules.autoSourceFlowDiagram(slide, if (slide.heading.any { it in '\u0900'..'\u097F' }) "mr" else "en")
+                        }
+                        if (flowPair != null) {
+                            Spacer(Modifier.height(4.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = flowPair.first,
+                                    fontFamily = MuktaFontFamily,
+                                    fontSize = 7.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = theme.accentColor,
+                                    maxLines = 1,
+                                )
+                                flowPair.second.take(4).forEachIndexed { nIdx, node ->
+                                    if (nIdx > 0) {
+                                        Text("→", fontSize = 8.sp, color = theme.accentColor)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(theme.accentColor.copy(alpha = 0.14f))
+                                            .border(1.dp, theme.accentColor.copy(alpha = 0.35f), RoundedCornerShape(4.dp))
+                                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                                    ) {
+                                        Text(
+                                            text = node,
+                                            fontFamily = MuktaFontFamily,
+                                            fontSize = 7.sp,
+                                            color = theme.headColor,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                             }
                         }
                         if (slide.tip.isNotBlank()) {

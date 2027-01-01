@@ -58,8 +58,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.ui.platform.LocalContext
+import com.example.VlpApplication
+import com.example.media.ExportedVideoResult
+import com.example.media.SlideVideoExporter
+import com.example.ui.components.FluentIconPickerDialog
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -661,6 +670,13 @@ private fun StudioStage2Preview(
 
     val effectiveThemeId = viewModel.resolveEffectiveTheme(episode, series)
     val videoTheme = findVideoTheme(effectiveThemeId)
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var isExporting by remember { mutableStateOf(false) }
+    var exportLabel by remember { mutableStateOf("") }
+    var exportProgress by remember { mutableFloatStateOf(0f) }
+    var exportedResult by remember(episode.compositeKey) { mutableStateOf<ExportedVideoResult?>(null) }
+    var exportError by remember(episode.compositeKey) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(isPlaying, safeIndex, slides.size) {
         if (isPlaying && slides.isNotEmpty()) {
@@ -819,7 +835,7 @@ private fun StudioStage2Preview(
                                 )
                             }
                             IconButton(
-                                onClick = { ttsSpeaker.speak(activeSlide.narration, episode.language) },
+                                onClick = { ttsSpeaker.speak(activeSlide.narration, episode.language, state.prefs.playbackSpeed) },
                                 modifier = Modifier.testTag("slide_tts_speak_btn"),
                             ) {
                                 Icon(
@@ -922,6 +938,94 @@ private fun StudioStage2Preview(
                             color = if (done) c.text else c.textMuted,
                         )
                     }
+                }
+            }
+        }
+
+        // Real On-Device H.264 + AAC MP4 Export Card
+        item {
+            VlpCard(borderColor = c.accent.copy(alpha = 0.45f)) {
+                Text("On-Device MP4 Export", style = MaterialTheme.typography.titleMedium, color = c.text)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Renders 1280×720 H.264 slides with Mukta Devanagari typography, Fluent icons, and offline TextToSpeech audio.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.textMuted,
+                )
+                Spacer(Modifier.height(8.dp))
+                if (isExporting) {
+                    Text(exportLabel, style = MaterialTheme.typography.bodySmall, color = c.accent)
+                    Spacer(Modifier.height(4.dp))
+                    LinearProgressIndicator(
+                        progress = { exportProgress.coerceIn(0f, 1f) },
+                        color = c.accent,
+                        trackColor = c.borderStrong,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                exportError?.let { err ->
+                    Text(err, style = MaterialTheme.typography.bodySmall, color = c.danger)
+                    Spacer(Modifier.height(6.dp))
+                }
+                exportedResult?.let { res ->
+                    Text(
+                        text = "Saved MP4 · ${res.width}×${res.height} · ${res.durationSec}s · ${if (res.hasAudio) "AAC audio" else "silent fallback"} · ${(res.file.length() / 1024)} KB",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 10.sp,
+                        color = c.success,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { SlideVideoExporter.openOrShareMp4(context, res.file, share = false) },
+                            modifier = Modifier.weight(1f).testTag("mp4_open_btn"),
+                        ) { Text("Open Video") }
+                        OutlinedButton(
+                            onClick = { SlideVideoExporter.openOrShareMp4(context, res.file, share = true) },
+                            modifier = Modifier.weight(1f).testTag("mp4_share_btn"),
+                        ) { Text("Share MP4") }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+                Button(
+                    onClick = {
+                        val atlas = (context.applicationContext as? VlpApplication)?.iconAtlas ?: return@Button
+                        scope.launch {
+                            isExporting = true
+                            exportError = null
+                            exportProgress = 0.02f
+                            exportLabel = "Preparing export…"
+                            runCatching {
+                                SlideVideoExporter.exportLessonMp4(
+                                    context = context,
+                                    seriesKey = episode.seriesKey,
+                                    episodeId = episode.episodeId,
+                                    seriesLabel = series?.title ?: episode.seriesKey,
+                                    languageCode = episode.language,
+                                    slides = slides,
+                                    theme = videoTheme,
+                                    iconAtlas = atlas,
+                                    playbackSpeed = state.prefs.playbackSpeed,
+                                    includeAudio = true,
+                                    onProgress = { label, frac ->
+                                        exportLabel = label
+                                        exportProgress = frac
+                                    },
+                                )
+                            }.onSuccess { result ->
+                                exportedResult = result
+                            }.onFailure { err ->
+                                exportError = "Export failed: ${err.message ?: "unknown error"}"
+                            }
+                            isExporting = false
+                        }
+                    },
+                    enabled = !isExporting && slides.isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent),
+                    modifier = Modifier.fillMaxWidth().testTag("studio_export_mp4_btn"),
+                ) {
+                    Text(if (isExporting) "Exporting MP4…" else "Export Real MP4 Video")
                 }
             }
         }
@@ -1088,6 +1192,18 @@ private fun EditSlideDialog(
     var heading by remember { mutableStateOf(if (slide.kind == "mcq" || slide.kind == "practice") slide.question else slide.heading) }
     var tip by remember { mutableStateOf(slide.tip) }
     var narration by remember { mutableStateOf(slide.narration) }
+    var iconKey by remember { mutableStateOf(slide.iconKey) }
+    var showIconPicker by remember { mutableStateOf(false) }
+    var selectedAnswers by remember {
+        mutableStateOf(
+            when {
+                slide.answerValues.isNotEmpty() -> slide.answerValues.toSet()
+                slide.answerIndex > 0 -> setOf(slide.answerIndex)
+                else -> emptySet()
+            },
+        )
+    }
+    val isMcq = slide.kind == "mcq" || slide.kind == "practice"
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1097,9 +1213,33 @@ private fun EditSlideDialog(
                 OutlinedTextField(
                     value = heading,
                     onValueChange = { heading = it },
-                    label = { Text(if (slide.kind == "mcq" || slide.kind == "practice") "Question" else "Heading") },
+                    label = { Text(if (isMcq) "Question" else "Heading") },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (isMcq && slide.options.isNotEmpty()) {
+                    Text(
+                        text = "Correct option(s): ${selectedAnswers.sorted().joinToString(",").ifBlank { "none" }}",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items((1..slide.options.size.coerceAtLeast(4)).toList()) { num ->
+                            val picked = num in selectedAnswers
+                            FilterChip(
+                                selected = picked,
+                                onClick = {
+                                    selectedAnswers = if (picked) selectedAnswers - num else selectedAnswers + num
+                                },
+                                label = { Text("$num") },
+                            )
+                        }
+                    }
+                }
+                OutlinedButton(
+                    onClick = { showIconPicker = true },
+                    modifier = Modifier.fillMaxWidth().testTag("slide_pick_icon_btn"),
+                ) {
+                    Text(if (iconKey.isBlank()) "Pick Classroom Icon (1,588)" else "Icon: $iconKey")
+                }
                 OutlinedTextField(
                     value = tip,
                     onValueChange = { tip = it },
@@ -1118,10 +1258,18 @@ private fun EditSlideDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val updated = if (slide.kind == "mcq" || slide.kind == "practice") {
-                        slide.copy(question = heading, tip = tip, narration = narration)
+                    val sortedAns = selectedAnswers.sorted()
+                    val updated = if (isMcq) {
+                        slide.copy(
+                            question = heading,
+                            tip = tip,
+                            narration = narration,
+                            iconKey = iconKey,
+                            answerIndex = sortedAns.firstOrNull() ?: slide.answerIndex,
+                            answerValues = if (sortedAns.size > 1) sortedAns else emptyList(),
+                        )
                     } else {
-                        slide.copy(heading = heading, tip = tip, narration = narration)
+                        slide.copy(heading = heading, tip = tip, narration = narration, iconKey = iconKey)
                     }
                     onSave(updated)
                 },
@@ -1131,6 +1279,17 @@ private fun EditSlideDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+
+    if (showIconPicker) {
+        FluentIconPickerDialog(
+            selectedKey = iconKey,
+            onDismiss = { showIconPicker = false },
+            onSelect = { picked ->
+                iconKey = picked
+                showIconPicker = false
+            },
+        )
+    }
 }
 
 @Composable
@@ -1236,6 +1395,26 @@ fun StudioSettingsDialog(
                         )
                     }
                 }
+                Text("Default Narrator (Marathi / Cloud)", style = MaterialTheme.typography.labelLarge, color = c.textMuted)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(com.example.data.VoicePresetCatalog.geminiMarathiVoices, key = { it.id }) { vp ->
+                        FilterChip(
+                            selected = state.prefs.voicePreset == vp.id,
+                            onClick = { viewModel.updateStudioDefaults(voicePreset = vp.id) },
+                            label = { Text(vp.voice) },
+                        )
+                    }
+                }
+                Text("Saved Playback Speed", style = MaterialTheme.typography.labelLarge, color = c.textMuted)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)) { rate ->
+                        FilterChip(
+                            selected = state.prefs.playbackSpeed == rate,
+                            onClick = { viewModel.setPlaybackSpeed(rate) },
+                            label = { Text("${rate}x") },
+                        )
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1248,7 +1427,7 @@ fun StudioSettingsDialog(
                     )
                 }
                 Text(
-                    text = "Note: Desktop renderers (Pillow/FFmpeg/Manim) and Ollama run on your local workstation. Configure cloud API keys in AI Studio Secrets if needed.",
+                    text = "Note: Desktop renderers (Pillow/FFmpeg/Manim), 300 DPI PDF crops, and cloud TTS require your workstation / API keys (GEMINI_API_KEY, GOOGLE_TTS_API_KEY, XAI_API_KEY).",
                     style = MaterialTheme.typography.bodySmall,
                     color = c.textSubtle,
                 )

@@ -16,6 +16,7 @@ data class SeriesEntity(
     val audience: String,
     val recommendedStyle: String,
     val selectedTheme: String = "",
+    val voicePreset: String = VoicePresetCatalog.DEFAULT_CLASS4_MR_PRESET,
     val durationMinSec: Int = 180,
     val durationMaxSec: Int = 420,
 )

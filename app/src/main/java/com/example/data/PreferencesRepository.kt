@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -18,6 +19,7 @@ data class StudioPreferences(
     val autoFillMissing: Boolean = true,
     val defaultPrivacy: String = "unlisted",
     val playbackSpeed: Float = 1.0f,
+    val voicePreset: String = VoicePresetCatalog.DEFAULT_CLASS4_MR_PRESET,
     val notificationsEnabled: Boolean = false,
 )
 
@@ -29,6 +31,8 @@ class PreferencesRepository(private val context: Context) {
         val TEACHING_STYLE = stringPreferencesKey("teaching_style")
         val AUTO_FILL_MISSING = booleanPreferencesKey("auto_fill_missing")
         val DEFAULT_PRIVACY = stringPreferencesKey("default_privacy")
+        val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
+        val VOICE_PRESET = stringPreferencesKey("voice_preset")
         val NOTIFICATIONS = booleanPreferencesKey("notifications_enabled")
     }
 
@@ -40,6 +44,8 @@ class PreferencesRepository(private val context: Context) {
             teachingStyle = prefs[Keys.TEACHING_STYLE] ?: "auto",
             autoFillMissing = prefs[Keys.AUTO_FILL_MISSING] ?: true,
             defaultPrivacy = prefs[Keys.DEFAULT_PRIVACY] ?: "unlisted",
+            playbackSpeed = (prefs[Keys.PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.5f, 2.0f),
+            voicePreset = prefs[Keys.VOICE_PRESET] ?: VoicePresetCatalog.DEFAULT_CLASS4_MR_PRESET,
             notificationsEnabled = prefs[Keys.NOTIFICATIONS] ?: false,
         )
     }
@@ -66,6 +72,14 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setDefaultPrivacy(privacy: String) {
         context.vlpDataStore.edit { it[Keys.DEFAULT_PRIVACY] = privacy }
+    }
+
+    suspend fun setPlaybackSpeed(speed: Float) {
+        context.vlpDataStore.edit { it[Keys.PLAYBACK_SPEED] = speed.coerceIn(0.5f, 2.0f) }
+    }
+
+    suspend fun setVoicePreset(presetId: String) {
+        context.vlpDataStore.edit { it[Keys.VOICE_PRESET] = presetId }
     }
 
     suspend fun setNotificationsEnabled(enabled: Boolean) {

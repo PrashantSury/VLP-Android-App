@@ -37,7 +37,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.runtime.mutableStateOf
 import com.example.data.PipelineStage
+import com.example.data.VoicePresetCatalog
 import com.example.ui.VlpUiState
 import com.example.ui.VlpViewModel
 import com.example.ui.components.MonospaceBadge
@@ -59,11 +62,18 @@ fun PlannerBatchScreen(
     val c = VlpColors.current
     var tab by remember { mutableIntStateOf(initialTab) }
     val selectedKeys = remember { mutableStateListOf<String>() }
+    var inspectedKey by remember { mutableStateOf<String?>(null) }
     val currentSeries = state.seriesList.firstOrNull { it.seriesKey == state.selectedSeriesKey }
         ?: state.seriesList.firstOrNull()
     val seriesEpisodes = remember(state.episodes, currentSeries?.seriesKey) {
         state.episodes.filter { it.seriesKey == currentSeries?.seriesKey }
     }
+    val availableVoices = remember(currentSeries?.language) {
+        VoicePresetCatalog.forLanguage(currentSeries?.language ?: "mr")
+    }
+    val activeVoiceId = currentSeries?.voicePreset?.ifBlank { null }
+        ?: state.prefs.voicePreset.ifBlank { VoicePresetCatalog.DEFAULT_CLASS4_MR_PRESET }
+    val activeVoice = remember(activeVoiceId) { VoicePresetCatalog.findById(activeVoiceId) }
 
     Column(
         modifier = Modifier
@@ -99,9 +109,40 @@ fun PlannerBatchScreen(
                                 onClick = {
                                     viewModel.selectSeries(s.seriesKey)
                                     selectedKeys.clear()
+                                    inspectedKey = null
                                 },
                                 label = { Text(s.title, maxLines = 1) },
                             )
+                        }
+                    }
+                }
+
+                // Narrator voice preset selector (commit 4fb59108: defaults Class 4 to Gemini · Kore)
+                item {
+                    VlpCard(padding = 12.dp) {
+                        Text("Batch Narrator Voice", style = MaterialTheme.typography.titleSmall, color = c.text)
+                        Text(
+                            text = activeVoice?.let {
+                                "${it.label} · ${it.description}" +
+                                    if (it.requiredEnvKey.isNotBlank()) " (requires ${it.requiredEnvKey})" else ""
+                            } ?: activeVoiceId,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = c.textMuted,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(availableVoices, key = { it.id }) { vp ->
+                                FilterChip(
+                                    selected = vp.id == activeVoiceId,
+                                    onClick = {
+                                        currentSeries?.seriesKey?.let { sKey ->
+                                            viewModel.setSeriesVoicePreset(sKey, vp.id)
+                                        }
+                                    },
+                                    label = { Text(vp.label, maxLines = 1) },
+                                    modifier = Modifier.testTag("planner_voice_${vp.id}"),
+                                )
+                            }
                         }
                     }
                 }
@@ -120,7 +161,7 @@ fun PlannerBatchScreen(
                                     color = c.text,
                                 )
                                 Text(
-                                    text = "Select objectives below to run unified batch generation.",
+                                    text = "Voice: ${VoicePresetCatalog.displayNameFor(activeVoiceId)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = c.textMuted,
                                 )
@@ -128,8 +169,9 @@ fun PlannerBatchScreen(
                             Button(
                                 onClick = {
                                     val key = currentSeries?.seriesKey ?: return@Button
-                                    viewModel.runBatch(key, selectedKeys.toList())
+                                    viewModel.runBatch(key, selectedKeys.toList(), activeVoiceId)
                                     selectedKeys.clear()
+                                    inspectedKey = null
                                     tab = 2
                                 },
                                 enabled = selectedKeys.isNotEmpty() && !state.isRunningPipeline,
@@ -142,12 +184,101 @@ fun PlannerBatchScreen(
                     }
                 }
 
+                // Multi-unit inspector & single-lesson inspector with "← Back to selected (N)" (commits 919559ae & dfce9426)
+                val inspectedEp = inspectedKey?.let { k -> seriesEpisodes.firstOrNull { it.compositeKey == k } }
+                val pickedEps = seriesEpisodes.filter { selectedKeys.contains(it.compositeKey) }
+                if (inspectedEp != null) {
+                    item {
+                        VlpCard(borderColor = c.accent.copy(alpha = 0.5f)) {
+                            if (selectedKeys.size >= 2) {
+                                OutlinedButton(
+                                    onClick = { inspectedKey = null },
+                                    modifier = Modifier.testTag("planner_back_to_selected_btn"),
+                                ) {
+                                    Text("← Back to selected (${selectedKeys.size})")
+                                }
+                                Spacer(Modifier.height(6.dp))
+                            }
+                            Text(
+                                text = "${inspectedEp.episodeId} · ${inspectedEp.topic}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = c.text,
+                            )
+                            Text(
+                                text = "${inspectedEp.unit} · ${inspectedEp.unitWeight}% weight · state: ${inspectedEp.state}",
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 10.sp,
+                                color = c.textMuted,
+                            )
+                            if (inspectedEp.subtopic.isNotBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(inspectedEp.subtopic, style = MaterialTheme.typography.bodySmall, color = c.textMuted)
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = { onOpenPrep(inspectedEp.compositeKey) },
+                                modifier = Modifier.testTag("planner_open_prep_btn"),
+                            ) {
+                                Text("Open in Lesson Prep")
+                            }
+                        }
+                    }
+                } else if (pickedEps.size >= 2) {
+                    item {
+                        VlpCard(borderColor = c.accent.copy(alpha = 0.45f)) {
+                            Text(
+                                text = "Selected units (${pickedEps.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = c.text,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Tap any unit below to inspect details or prepare missing fields.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = c.textMuted,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            pickedEps.forEach { p ->
+                                Surface(
+                                    onClick = { inspectedKey = p.compositeKey },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = c.bgHover,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 2.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "${p.episodeId} · ${p.topic}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = c.text,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = "Inspect",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = c.accent,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 items(seriesEpisodes, key = { it.compositeKey }) { ep ->
                     val checked = selectedKeys.contains(ep.compositeKey)
                     val stage = PipelineStage.fromKey(ep.state)
                     Surface(
                         onClick = {
-                            if (checked) selectedKeys.remove(ep.compositeKey) else selectedKeys.add(ep.compositeKey)
+                            inspectedKey = ep.compositeKey
                         },
                         shape = RoundedCornerShape(10.dp),
                         color = if (checked) c.warningBg else c.bgElevated,
@@ -165,7 +296,9 @@ fun PlannerBatchScreen(
                                         if (!selectedKeys.contains(ep.compositeKey)) selectedKeys.add(ep.compositeKey)
                                     } else {
                                         selectedKeys.remove(ep.compositeKey)
+                                        if (inspectedKey == ep.compositeKey) inspectedKey = null
                                     }
+                                    if (selectedKeys.size >= 2) inspectedKey = null
                                 },
                             )
                             Column(modifier = Modifier.weight(1f)) {

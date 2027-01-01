@@ -65,7 +65,24 @@ data class LessonSlide(
     val flags: List<String> = emptyList(),
     val status: String = "rendered",
     val tag: String = "",
-)
+    val stage: String = "", // hook | concept | source_material | worked_example | mcq | practice | recap
+    val answerValues: List<Int> = emptyList(), // Multi-answer MCQ support (commit 149d121f)
+    val diagramTitle: String = "", // Auto-routed concept_flow diagram title (commit 61adc6c3)
+    val diagramNodes: List<String> = emptyList(), // Sequence nodes for source_material slides
+    val sourceSlideIds: List<String> = emptyList(), // Reading evidence bindings (commit 46a944e8)
+    val iconKey: String = "", // Classroom icon key synced with narration (commit 5f006627)
+) {
+    /** Formatted answer label preserving single or multi-answer MCQ selections. */
+    fun formattedAnswerSelection(): String = when {
+        answerValues.isNotEmpty() -> answerValues.distinct().sorted().joinToString(",")
+        answerIndex > 0 -> answerIndex.toString()
+        else -> ""
+    }
+
+    /** True when option number (1-based) is marked correct. */
+    fun isCorrectOption(optionNumber: Int): Boolean =
+        if (answerValues.isNotEmpty()) optionNumber in answerValues else optionNumber == answerIndex
+}
 
 @Serializable
 data class QaCheckItem(

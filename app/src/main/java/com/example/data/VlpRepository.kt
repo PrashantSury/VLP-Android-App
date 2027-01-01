@@ -45,6 +45,10 @@ class VlpRepository(private val dao: VlpDao) {
         dao.updateSeriesTheme(seriesKey, themeId)
     }
 
+    suspend fun setSeriesVoicePreset(seriesKey: String, voicePresetId: String) {
+        dao.updateSeriesVoicePreset(seriesKey, voicePresetId)
+    }
+
     suspend fun setLessonTheme(compositeKey: String, themeId: String) {
         val ep = dao.getEpisode(compositeKey) ?: return
         if (ep.state == PipelineStage.UPLOADED.key) return // Uploaded episodes cannot change theme
@@ -77,21 +81,79 @@ class VlpRepository(private val dao: VlpDao) {
         )
     }
 
+    suspend fun cleanEpisodeOcrNoise(compositeKey: String): Int {
+        val ep = dao.getEpisode(compositeKey) ?: return 0
+        var changes = 0
+        val cleanedSlides = decodeSlides(ep).map { sl ->
+            val q = LessonRules.cleanOcrNoise(sl.question, isOption = false)
+            val opts = sl.options.map { LessonRules.cleanOcrNoise(it, isOption = true) }
+            if (q != sl.question || opts != sl.options) {
+                changes++
+                sl.copy(question = q, options = opts)
+            } else {
+                sl
+            }
+        }
+        if (changes > 0) {
+            val history = decodeHistory(ep) + StateTransition(ep.state, ep.state, istNow(), "Cleaned OCR noise in $changes slide(s)")
+            dao.upsertEpisode(
+                ep.copy(
+                    slidesJson = json.encodeToString(cleanedSlides),
+                    historyJson = json.encodeToString(history),
+                    drift = ep.hasVideo,
+                    lastUpdatedMs = System.currentTimeMillis(),
+                ),
+            )
+        }
+        return changes
+    }
+
     suspend fun runEpisodePipeline(
         compositeKey: String,
         targetTheme: String,
         createBatchRecord: Boolean = true,
+        voicePresetId: String? = null,
     ): EpisodeEntity? {
         val ep = dao.getEpisode(compositeKey) ?: return null
         val existingSlides = decodeSlides(ep)
-        val slides = if (existingSlides.isNotEmpty()) existingSlides else buildDefaultSlides(ep)
-        val checks = SeedData.passedQaChecks
+        val rawSlides = if (existingSlides.isNotEmpty()) existingSlides else buildDefaultSlides(ep)
+        // Commit 919559ae, f9dc574b, 61adc6c3, 5f006627: OCR clean, place source_material after concept,
+        // auto-route concept_flow diagram, and attach multilingual classroom icon match.
+        val slides = LessonRules.placeSourceMaterialAfterConcept(rawSlides).map { sl ->
+            val cleanedQ = LessonRules.cleanOcrNoise(sl.question, isOption = false)
+            val cleanedOpts = sl.options.map { LessonRules.cleanOcrNoise(it, isOption = true) }
+            val flow = if (sl.diagramNodes.isEmpty()) LessonRules.autoSourceFlowDiagram(sl, ep.language) else null
+            val icon = if (sl.iconKey.isBlank()) LessonRules.matchClassroomIcon(sl)?.key.orEmpty() else sl.iconKey
+            sl.copy(
+                question = cleanedQ,
+                options = cleanedOpts,
+                diagramTitle = flow?.first ?: sl.diagramTitle,
+                diagramNodes = flow?.second ?: sl.diagramNodes,
+                iconKey = icon,
+            )
+        }
+        val (validBindings, totalBindings) = LessonRules.checkReadingEvidenceBindings(slides)
+        val conceptPoints = slides.filter { it.stage == "concept" || it.kind == "steps" }.flatMap { it.rows }
+        val exampleItems = slides.filter { it.stage == "worked_example" || it.kind == "flow" }.flatMap { it.rows }
+        val repeatWarning = LessonRules.detectRepeatedWorkedExamples(conceptPoints, exampleItems)
+
+        val checks = SeedData.passedQaChecks.toMutableList()
+        if (totalBindings > 0) {
+            checks += QaCheckItem("reading_evidence_bound", "$validBindings/$totalBindings linked", validBindings == totalBindings)
+        }
+        if (repeatWarning != null) {
+            checks += QaCheckItem("worked_example_originality", "Overlaps concept points", false)
+        }
+        val hasFail = checks.any { !it.passed }
+        val targetStage = if (hasFail) PipelineStage.RENDERED else PipelineStage.QA_PASSED
         val history = decodeHistory(ep) + listOf(
             StateTransition(ep.state, PipelineStage.RENDERED.key, istNow(), "Rendered with $targetTheme"),
-            StateTransition(PipelineStage.RENDERED.key, PipelineStage.QA_PASSED.key, istNow(), "Automated QA passed"),
+            StateTransition(PipelineStage.RENDERED.key, targetStage.key, istNow(), if (hasFail) "QA warning recorded" else "Automated QA passed"),
         )
+        val resolvedVoice = voicePresetId?.let { VoicePresetCatalog.displayNameFor(it) }
+            ?: if (ep.language == "mr") VoicePresetCatalog.displayNameFor(VoicePresetCatalog.DEFAULT_CLASS4_MR_PRESET) else "Edge · Neerja"
         val updated = ep.copy(
-            state = PipelineStage.QA_PASSED.key,
+            state = targetStage.key,
             hasLesson = true,
             hasVideo = true,
             drift = false,
@@ -100,6 +162,7 @@ class VlpRepository(private val dao: VlpDao) {
             contentHash = if (ep.contentHash.isBlank()) Integer.toHexString(abs(slides.hashCode())).padStart(8, '0') + "b2c9" else ep.contentHash,
             slidesJson = json.encodeToString(slides),
             qaChecksJson = json.encodeToString(checks),
+            reviewNotesJson = if (repeatWarning != null) json.encodeToString((decodeReviewNotes(ep) + repeatWarning).distinct()) else ep.reviewNotesJson,
             historyJson = json.encodeToString(history),
             lastUpdatedMs = System.currentTimeMillis(),
         )
@@ -114,13 +177,13 @@ class VlpRepository(private val dao: VlpDao) {
                     exam = ep.seriesKey.substringBefore("-"),
                     paper = "paper-1",
                     subject = ep.language,
-                    status = "completed",
-                    voice = if (ep.language == "mr") "mr-IN-AarohiNeural (+21%)" else "en-IN-NeerjaNeural (-10%)",
+                    status = if (hasFail) "partial" else "completed",
+                    voice = resolvedVoice,
                     totalCount = 1,
-                    doneCount = 1,
+                    doneCount = if (hasFail) 0 else 1,
                     workingCount = 0,
                     waitingCount = 0,
-                    needsYouCount = 0,
+                    needsYouCount = if (hasFail) 1 else 0,
                     failedCount = 0,
                     createdIst = istNow(),
                     episodeIdsCsv = ep.episodeId,
@@ -231,12 +294,16 @@ class VlpRepository(private val dao: VlpDao) {
         dao.upsertEpisode(ep)
     }
 
-    suspend fun addBatchRun(seriesKey: String, selectedKeys: List<String>) {
+    suspend fun addBatchRun(
+        seriesKey: String,
+        selectedKeys: List<String>,
+        voicePresetId: String = VoicePresetCatalog.DEFAULT_CLASS4_MR_PRESET,
+    ) {
         if (selectedKeys.isEmpty()) return
         val runId = "batch-${SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())}"
         var done = 0
         for (key in selectedKeys) {
-            val res = runEpisodePipeline(key, "chai_hybrid", createBatchRecord = false)
+            val res = runEpisodePipeline(key, "chai_hybrid", createBatchRecord = false, voicePresetId = voicePresetId)
             if (res != null) done++
         }
         dao.upsertBatchRun(
@@ -248,7 +315,7 @@ class VlpRepository(private val dao: VlpDao) {
                 paper = "paper-1",
                 subject = seriesKey.substringAfterLast("-"),
                 status = if (done == selectedKeys.size) "completed" else "partial",
-                voice = "mr-IN-AarohiNeural (+21%)",
+                voice = VoicePresetCatalog.displayNameFor(voicePresetId),
                 totalCount = selectedKeys.size,
                 doneCount = done,
                 workingCount = 0,
@@ -268,6 +335,8 @@ class VlpRepository(private val dao: VlpDao) {
         classLevel: String,
         subject: String,
         medium: String,
+        pagesIndexed: Int = 1,
+        notes: String = "",
     ) {
         val id = "res-${System.currentTimeMillis()}"
         dao.upsertResource(
@@ -282,12 +351,13 @@ class VlpRepository(private val dao: VlpDao) {
                 medium = medium.trim().lowercase(Locale.ROOT),
                 status = "ready",
                 path = "sources/$exam/$classLevel/paper-1/$subject/$kind/",
-                ingestionMethod = "android_import",
+                ingestionMethod = "android_ocr_import",
                 sourceAuthority = "user_supplied",
-                pagesIndexed = 1,
-                visualsCount = 0,
+                pagesIndexed = pagesIndexed.coerceAtLeast(1),
+                visualsCount = if (kind == "visual") 1 else 0,
                 reviewPages = 0,
                 examYear = "2026",
+                notes = notes,
                 createdAt = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()),
             ),
         )

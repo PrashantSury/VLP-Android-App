@@ -23,6 +23,9 @@ interface VlpDao {
     @Query("UPDATE series SET selectedTheme = :theme WHERE seriesKey = :seriesKey")
     suspend fun updateSeriesTheme(seriesKey: String, theme: String)
 
+    @Query("UPDATE series SET voicePreset = :voicePreset WHERE seriesKey = :seriesKey")
+    suspend fun updateSeriesVoicePreset(seriesKey: String, voicePreset: String)
+
     @Query("SELECT * FROM episodes ORDER BY seriesKey ASC, episodeId ASC")
     fun observeEpisodes(): Flow<List<EpisodeEntity>>
 

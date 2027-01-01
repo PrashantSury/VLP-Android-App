@@ -77,7 +77,7 @@ fun ApprovalScreen(
     val qaChecks = remember(ep.qaChecksJson) { viewModel.decodeQaChecks(ep) }
     val reviewNotes = remember(ep.reviewNotesJson) { viewModel.decodeReviewNotes(ep) }
     var slideIndex by remember(ep.compositeKey) { mutableIntStateOf(0) }
-    var speed by remember { mutableFloatStateOf(1.0f) }
+    val speed = state.prefs.playbackSpeed
     val safeSlideIdx = slideIndex.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
     val activeSlide = slides.getOrNull(safeSlideIdx)
     val theme = findVideoTheme(viewModel.resolveEffectiveTheme(ep, series))
@@ -128,7 +128,7 @@ fun ApprovalScreen(
                 items(listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)) { rate ->
                     FilterChip(
                         selected = speed == rate,
-                        onClick = { speed = rate },
+                        onClick = { viewModel.setPlaybackSpeed(rate) },
                         label = { Text("${rate}x") },
                     )
                 }

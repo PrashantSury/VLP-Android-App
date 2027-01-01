@@ -19,9 +19,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +46,7 @@ import com.example.data.SourceResourceEntity
 import com.example.ui.VlpUiState
 import com.example.ui.VlpViewModel
 import com.example.ui.components.MonospaceBadge
+import com.example.ui.components.PdfOcrDialog
 import com.example.ui.components.PillTone
 import com.example.ui.components.StatTile
 import com.example.ui.components.StatusPill
@@ -71,6 +74,7 @@ fun SourcesLibraryScreen(
     var activeTab by remember { mutableStateOf("all") }
     var search by remember { mutableStateOf("") }
     var showAddDialog by remember { mutableStateOf(false) }
+    var showOcrDialog by remember { mutableStateOf(false) }
 
     val filtered = remember(state.resources, activeTab, search) {
         val q = search.trim().lowercase()
@@ -98,14 +102,24 @@ fun SourcesLibraryScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Resource Overview", style = MaterialTheme.typography.titleLarge, color = c.text)
-                Button(
-                    onClick = { showAddDialog = true },
-                    colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent),
-                    modifier = Modifier.testTag("sources_add_btn"),
-                ) {
-                    Icon(Icons.Filled.Add, contentDescription = null)
-                    Spacer(Modifier.width(4.dp))
-                    Text("Add PDF")
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = { showOcrDialog = true },
+                        modifier = Modifier.testTag("sources_ocr_btn"),
+                    ) {
+                        Icon(Icons.Outlined.DocumentScanner, contentDescription = null)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Scan OCR")
+                    }
+                    Button(
+                        onClick = { showAddDialog = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent),
+                        modifier = Modifier.testTag("sources_add_btn"),
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Add")
+                    }
                 }
             }
         }
@@ -162,6 +176,16 @@ fun SourcesLibraryScreen(
             onAdd = { name, kind, exam, level, subject, medium ->
                 viewModel.addSource(name, kind, exam, level, subject, medium)
                 showAddDialog = false
+            },
+        )
+    }
+
+    if (showOcrDialog) {
+        PdfOcrDialog(
+            onDismiss = { showOcrDialog = false },
+            onSaveSource = { name, kind, exam, level, subject, medium, pages, notes ->
+                viewModel.addSource(name, kind, exam, level, subject, medium, pages, notes)
+                showOcrDialog = false
             },
         )
     }
